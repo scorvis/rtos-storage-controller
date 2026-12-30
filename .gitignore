@@ -1,0 +1,8 @@
+
+# Build output and simulated storage
+build/
+storage_test
+persistence_demo
+interrupted_write_demo
+commit_demo
+storage.img
