@@ -6,3 +6,9 @@ persistence_demo
 interrupted_write_demo
 commit_demo
 storage.img
+
+# Generated executables
+/nor_fault_test
+/nor_recovery_demo
+/nor_sim_test
+/recovery_client
