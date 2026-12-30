@@ -6,8 +6,10 @@ project(storage_controller)
 target_sources(app PRIVATE
     src/main.c
     ../src/ram_backend.c
+    ../src/recovery.c
 )
 
 target_include_directories(app PRIVATE ../include)
 
-target_compile_definitions(app PRIVATE STORAGE_BLOCK_COUNT=16)
+# Recovery reserves blocks 30–33.
+target_compile_definitions(app PRIVATE STORAGE_BLOCK_COUNT=40)
