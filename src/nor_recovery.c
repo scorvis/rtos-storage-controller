@@ -201,11 +201,11 @@ int nor_recovery_commit(void)
     return write_commit(target, next);
 }
 
-int nor_recovery_read(char *output)
+int nor_recovery_read(char *output, size_t output_size)
 {
     struct version current;
 
-    if (output == NULL || recover(&current) != 0) {
+    if (output == NULL || output_size < PAYLOAD_SIZE || recover(&current) != 0) {
         return -1;
     }
 

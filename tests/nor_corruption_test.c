@@ -54,26 +54,26 @@ int main(void)
 
     CHECK(setup_two_versions() == 0, "setup for marker corruption");
     CHECK(corrupt_block(SECTOR_B + 1) == 0, "corrupt newest marker");
-    CHECK(nor_recovery_read(output) == 0 &&
+    CHECK(nor_recovery_read(output, sizeof(output)) == 0 &&
           strcmp(output, "Older") == 0,
           "fallback after marker corruption");
     puts("PASS: damaged newest marker falls back to older version");
 
     CHECK(setup_two_versions() == 0, "setup for data corruption");
     CHECK(corrupt_block(SECTOR_B) == 0, "corrupt newest data");
-    CHECK(nor_recovery_read(output) == 0 &&
+    CHECK(nor_recovery_read(output, sizeof(output)) == 0 &&
           strcmp(output, "Older") == 0,
           "fallback after data corruption");
     puts("PASS: damaged newest data falls back to older version");
 
     CHECK(corrupt_block(SECTOR_A) == 0, "corrupt older data");
-    CHECK(nor_recovery_read(output) != 0,
+    CHECK(nor_recovery_read(output, sizeof(output)) != 0,
           "read accepted when both records are invalid");
     puts("PASS: recovery fails when both records are invalid");
 
     CHECK(setup_two_versions() == 0, "setup for stale commit");
     CHECK(nor_recovery_commit() != 0, "stale commit accepted");
-    CHECK(nor_recovery_read(output) == 0 &&
+    CHECK(nor_recovery_read(output, sizeof(output)) == 0 &&
           strcmp(output, "Newer") == 0,
           "stale commit changed active value");
     puts("PASS: stale commit rejected");

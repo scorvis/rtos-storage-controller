@@ -21,6 +21,7 @@ struct request {
     enum request_type type;
     const char *new_value;
     char *read_buffer;
+    size_t read_buffer_size;
     uint32_t interrupt_after;
 
     int result;
@@ -121,7 +122,7 @@ static void storage_worker(void *arg1, void *arg2, void *arg3)
             break;
 
         case REQUEST_READ:
-            req->result = nor_recovery_read(req->read_buffer);
+            req->result = nor_recovery_read(req->read_buffer, req->read_buffer_size);
             break;
 
         case REQUEST_INTERRUPTED_UPDATE:
@@ -180,7 +181,8 @@ static int run_interruption_check(void)
 
     struct request read = {
         .type = REQUEST_READ,
-        .read_buffer = output
+        .read_buffer = output,
+        .read_buffer_size = sizeof(output)
     };
 
     if (submit(&read) != 0 || read.result != 0 ||

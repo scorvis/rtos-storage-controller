@@ -61,7 +61,7 @@ static int check_interruption(const char *scenario, uint32_t cut,
      */
     nor_sim_clear_interrupt();
 
-    if (nor_recovery_read(output) != 0) {
+    if (nor_recovery_read(output, sizeof(output)) != 0) {
         printf("FAIL: %s could not recover at cut %u\n",
                scenario, (unsigned int)cut);
         return -1;

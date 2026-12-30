@@ -1,6 +1,8 @@
 #ifndef NOR_RECOVERY_H
 #define NOR_RECOVERY_H
 
+#include <stddef.h>
+
 #define NOR_RECOVERY_PAYLOAD_SIZE 128u
 
 /*
@@ -10,6 +12,6 @@
 int nor_recovery_format(const char *initial);
 int nor_recovery_stage(const char *value);
 int nor_recovery_commit(void);
-int nor_recovery_read(char *output);
+int nor_recovery_read(char *output, size_t output_size);
 
 #endif
