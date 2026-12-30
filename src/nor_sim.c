@@ -1,11 +1,14 @@
 #include "nor_sim.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <string.h>
 
 #define NOR_CAPACITY (NOR_BLOCK_SIZE * NOR_BLOCK_COUNT)
 
 static uint8_t flash_memory[NOR_CAPACITY];
+static bool interrupt_enabled;
+static uint32_t bytes_remaining;
 
 static int valid_range(uint32_t block, uint32_t count)
 {
@@ -14,9 +17,37 @@ static int valid_range(uint32_t block, uint32_t count)
            count <= NOR_BLOCK_COUNT - block;
 }
 
+/* Return false before modifying the next byte when the budget is exhausted. */
+static bool can_modify_byte(void)
+{
+    if (!interrupt_enabled) {
+        return true;
+    }
+
+    if (bytes_remaining == 0) {
+        return false;
+    }
+
+    bytes_remaining--;
+    return true;
+}
+
 void nor_sim_init(void)
 {
     memset(flash_memory, 0xFF, sizeof(flash_memory));
+    nor_sim_clear_interrupt();
+}
+
+void nor_sim_interrupt_after(uint32_t bytes)
+{
+    interrupt_enabled = true;
+    bytes_remaining = bytes;
+}
+
+void nor_sim_clear_interrupt(void)
+{
+    interrupt_enabled = false;
+    bytes_remaining = 0;
 }
 
 nor_status_t nor_read(uint32_t block, void *buffer, uint32_t count)
@@ -50,22 +81,19 @@ nor_status_t nor_write(uint32_t block, const void *buffer, uint32_t count)
     size_t offset = (size_t)block * NOR_BLOCK_SIZE;
     size_t length = (size_t)count * NOR_BLOCK_SIZE;
 
-    /*
-     * Validate the whole request first. A bit may change from 1 to 0,
-     * but changing 0 back to 1 requires an erase.
-     */
+    /* Reject attempts to program a 0 bit back to 1. */
     for (size_t i = 0; i < length; i++) {
         if ((flash_memory[offset + i] & source[i]) != source[i]) {
             return NOR_NEEDS_ERASE;
         }
     }
 
-    /*
-     * Process one program page at a time. This loop models the page
-     * boundaries; it does not model actual device commands or timing.
-     */
     for (size_t page = 0; page < length; page += NOR_PAGE_SIZE) {
         for (size_t i = 0; i < NOR_PAGE_SIZE; i++) {
+            if (!can_modify_byte()) {
+                return NOR_INTERRUPTED;
+            }
+
             flash_memory[offset + page + i] &= source[page + i];
         }
     }
@@ -91,6 +119,13 @@ nor_status_t nor_erase(uint32_t block, uint32_t count)
         return NOR_INVALID_ARGUMENT;
     }
 
-    memset(&flash_memory[offset], 0xFF, length);
+    for (size_t i = 0; i < length; i++) {
+        if (!can_modify_byte()) {
+            return NOR_INTERRUPTED;
+        }
+
+        flash_memory[offset + i] = 0xFF;
+    }
+
     return NOR_OK;
 }
