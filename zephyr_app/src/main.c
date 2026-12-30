@@ -1,17 +1,19 @@
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 
-#include "recovery.h"
-#include "storage_backend.h"
+#include "nor_recovery.h"
+#include "nor_sim.h"
 
 #define QUEUE_DEPTH 8
 
 enum request_type {
     REQUEST_UPDATE,
-    REQUEST_READ
+    REQUEST_READ,
+    REQUEST_INTERRUPTED_UPDATE
 };
 
 struct request {
@@ -19,15 +21,25 @@ struct request {
 
     const char *new_value;
     char *read_buffer;
-    size_t read_buffer_size;
 
-    recovery_status_t result;
+    /* Used only by REQUEST_INTERRUPTED_UPDATE. */
+    uint32_t interrupt_after;
+
+    int result;
     struct k_sem done;
 };
 
-/* Queue holds pointers; the submitting client waits until completion. */
 K_MSGQ_DEFINE(request_queue, sizeof(struct request *), QUEUE_DEPTH,
               sizeof(void *));
+
+static int perform_update(const char *value)
+{
+    if (nor_recovery_stage(value) != 0) {
+        return -1;
+    }
+
+    return nor_recovery_commit();
+}
 
 static void storage_worker(void *arg1, void *arg2, void *arg3)
 {
@@ -42,24 +54,26 @@ static void storage_worker(void *arg1, void *arg2, void *arg3)
 
         switch (req->type) {
         case REQUEST_UPDATE:
-            /*
-             * The worker owns the complete transaction:
-             * no other request runs between stage and commit.
-             */
-            req->result = recovery_stage(req->new_value);
-
-            if (req->result == RECOVERY_OK) {
-                req->result = recovery_commit();
-            }
+            req->result = perform_update(req->new_value);
             break;
 
         case REQUEST_READ:
-            req->result = recovery_read(req->read_buffer,
-                                        req->read_buffer_size);
+            req->result = nor_recovery_read(req->read_buffer);
+            break;
+
+        case REQUEST_INTERRUPTED_UPDATE:
+            nor_sim_interrupt_after(req->interrupt_after);
+            req->result = perform_update(req->new_value);
+
+            /*
+             * Simulate restarting the controller while preserving
+             * the simulated flash contents.
+             */
+            nor_sim_clear_interrupt();
             break;
 
         default:
-            req->result = RECOVERY_INVALID_ARGUMENT;
+            req->result = -1;
             break;
         }
 
@@ -81,11 +95,41 @@ static int submit(struct request *req)
         return rc;
     }
 
-    /*
-     * The request and its buffers stay valid while this thread waits.
-     * Once the worker signals completion, it no longer uses them.
-     */
     k_sem_take(&req->done, K_FOREVER);
+    return 0;
+}
+
+static int run_interruption_check(void)
+{
+    char output[NOR_RECOVERY_PAYLOAD_SIZE];
+
+    /*
+     * Allow the sector erase and data write to finish, then interrupt
+     * before the first byte of the commit block is programmed.
+     */
+    struct request interrupted = {
+        .type = REQUEST_INTERRUPTED_UPDATE,
+        .new_value = "Interrupted update",
+        .interrupt_after = NOR_SECTOR_SIZE + NOR_BLOCK_SIZE
+    };
+
+    if (submit(&interrupted) != 0 || interrupted.result == 0) {
+        printk("FAIL: update was expected to be interrupted\n");
+        return -1;
+    }
+
+    struct request read = {
+        .type = REQUEST_READ,
+        .read_buffer = output
+    };
+
+    if (submit(&read) != 0 || read.result != 0 ||
+        strcmp(output, "Initial value") != 0) {
+        printk("FAIL: old value was not recovered\n");
+        return -1;
+    }
+
+    printk("PASS: interrupted update recovered \"%s\"\n", output);
     return 0;
 }
 
@@ -108,32 +152,30 @@ static void client_thread(void *arg1, void *arg2, void *arg3)
 
     int rc = submit(&update);
 
-    if (rc != 0 || update.result != RECOVERY_OK) {
+    if (rc != 0 || update.result != 0) {
         printk("%s: update failed (queue=%d, recovery=%d)\n",
-               client->name, rc, (int)update.result);
+               client->name, rc, update.result);
         return;
     }
 
     printk("%s: committed \"%s\"\n", client->name, client->value);
 
-    char buffer[RECOVERY_DATA_SIZE];
+    char buffer[NOR_RECOVERY_PAYLOAD_SIZE];
 
     struct request read = {
         .type = REQUEST_READ,
-        .read_buffer = buffer,
-        .read_buffer_size = sizeof(buffer)
+        .read_buffer = buffer
     };
 
     rc = submit(&read);
 
-    if (rc != 0 || read.result != RECOVERY_OK) {
+    if (rc != 0 || read.result != 0) {
         printk("%s: read failed (queue=%d, recovery=%d)\n",
-               client->name, rc, (int)read.result);
+               client->name, rc, read.result);
         return;
     }
 
-    printk("%s: latest committed value = \"%s\"\n",
-           client->name, buffer);
+    printk("%s: latest value = \"%s\"\n", client->name, buffer);
 }
 
 static struct client_context client_a = {
@@ -154,17 +196,18 @@ static struct k_thread client_b_thread;
 
 int main(void)
 {
-    /*
-     * Initialize once before starting clients.
-     * This is volatile RAM, so formatting is required on each boot.
-     */
-    if (storage_erase(0, STORAGE_BLOCK_COUNT) != STORAGE_OK ||
-        recovery_format("Initial value") != RECOVERY_OK) {
-        printk("Storage initialization failed\n");
+    nor_sim_init();
+
+    if (nor_recovery_format("Initial value") != 0) {
+        printk("FAIL: NOR recovery initialization\n");
         return 1;
     }
 
-    printk("RTOS storage controller started\n");
+    printk("NOR storage controller started\n");
+
+    if (run_interruption_check() != 0) {
+        return 1;
+    }
 
     k_thread_create(&client_a_thread, client_a_stack,
                     K_THREAD_STACK_SIZEOF(client_a_stack),
